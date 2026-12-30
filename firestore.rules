@@ -1,0 +1,199 @@
+rules_version = '2';
+
+// Assumed Data Model:
+// 1. Collection users (ID: {userId} == request.auth.uid, size 1..128) -> fields:
+//    uid: string (required, immutable, == userId, size 1..128),
+//    displayName: string (required, size 1..100),
+//    deviceModel: string (required, size 1..120),
+//    appVersion: string (required, size 1..32),
+//    updatedAt: timestamp (required)
+// 2. Subcollection users/{userId}/debug_logs (ID: {logId}, size 1..128) -> fields:
+//    ownerId: string (required, immutable, == userId, size 1..128),
+//    level: string (required, immutable, in ['INFO', 'WARN', 'ERROR', 'CRASH']),
+//    tag: string (required, immutable, size 1..64),
+//    message: string (required, immutable, size 1..4000),
+//    stackTrace: string (optional, immutable, size 0..16000),
+//    appVersion: string (required, immutable, size 1..32),
+//    versionCode: int (required, immutable, 1..1000000),
+//    deviceModel: string (required, immutable, size 1..120),
+//    androidSdk: int (required, immutable, 21..100),
+//    createdAt: timestamp (required, immutable)
+// 3. Subcollection users/{userId}/custom_repos (ID: {repoSlug}, size 1..128) -> fields:
+//    ownerId: string (required, immutable, == userId, size 1..128),
+//    appId: string (required, immutable, == repoSlug, size 1..128),
+//    displayName: string (required, size 1..100),
+//    subtitle: string (required, size 0..200),
+//    description: string (required, size 0..1500),
+//    packageName: string (required, size 1..160),
+//    githubRepo: string (required, size 3..160),
+//    otaBranch: string (required, size 1..80),
+//    category: string (required, in ['SMART_HOME', 'GAMES', 'SYSTEM_DEV', 'TOOLS']),
+//    accentHex: string (required, size 7..9),
+//    pinned: bool (required),
+//    createdAt: timestamp (required, immutable),
+//    updatedAt: timestamp (required)
+// 4. Subcollection users/{userId}/install_history (ID: {eventId}, size 1..128) -> fields:
+//    ownerId: string (required, immutable, == userId, size 1..128),
+//    appId: string (required, immutable, size 1..128),
+//    appName: string (required, immutable, size 1..100),
+//    packageName: string (required, immutable, size 1..160),
+//    action: string (required, immutable, in ['INSTALL', 'UPDATE', 'REINSTALL', 'CLEAN_REINSTALL']),
+//    fromVersionName: string (optional, immutable, size 0..40),
+//    fromVersionCode: int (optional, immutable, 0..10000000),
+//    toVersionName: string (required, immutable, size 1..40),
+//    toVersionCode: int (required, immutable, 1..10000000),
+//    deviceModel: string (required, immutable, size 1..120),
+//    createdAt: timestamp (required, immutable)
+// 5. Subcollection users/{userId}/device_inventory (ID: {deviceKey}, size 1..128) -> fields:
+//    ownerId: string (required, immutable, == userId, size 1..128),
+//    deviceId: string (required, immutable, == deviceKey, size 1..128),
+//    deviceModel: string (required, size 1..120),
+//    androidSdk: int (required, 21..100),
+//    storeVersionName: string (required, size 1..32),
+//    storeVersionCode: int (required, 1..1000000),
+//    installedCount: int (required, 0..200),
+//    updatesAvailableCount: int (required, 0..200),
+//    summaryJson: string (required, size 2..20000),
+//    updatedAt: timestamp (required)
+//
+// Access Matrix:
+// - users/{userId} -> get: owner; list: denied; create/update/delete: owner (uid immutable)
+// - users/{userId}/debug_logs/{logId} -> get/list/create/delete: owner; update: denied
+// - users/{userId}/custom_repos/{repoSlug} -> get/list/create/update/delete: owner (ownerId, appId, createdAt immutable)
+// - users/{userId}/install_history/{eventId} -> get/list/create/delete: owner; update: denied
+// - users/{userId}/device_inventory/{deviceKey} -> get/list/create/update/delete: owner (ownerId, deviceId immutable)
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthenticated() { return request.auth != null; }
+    function isOwner(userId) { return isAuthenticated() && request.auth.uid == userId; }
+    function hasRequiredFields(fields) { return request.resource.data.keys().hasAll(fields); }
+    function hasOnlyAllowedFields(fields) { return request.resource.data.keys().hasOnly(fields); }
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidUserDevice(data) {
+      return hasRequiredFields(['uid', 'displayName', 'deviceModel', 'appVersion', 'updatedAt'])
+        && hasOnlyAllowedFields(['uid', 'displayName', 'deviceModel', 'appVersion', 'updatedAt'])
+        && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
+        && data.deviceModel is string && data.deviceModel.size() >= 1 && data.deviceModel.size() <= 120
+        && data.appVersion is string && data.appVersion.size() >= 1 && data.appVersion.size() <= 32
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDebugLog(data) {
+      return hasRequiredFields(['ownerId', 'level', 'tag', 'message', 'appVersion', 'versionCode', 'deviceModel', 'androidSdk', 'createdAt'])
+        && hasOnlyAllowedFields(['ownerId', 'level', 'tag', 'message', 'stackTrace', 'appVersion', 'versionCode', 'deviceModel', 'androidSdk', 'createdAt'])
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && data.level is string && data.level in ['INFO', 'WARN', 'ERROR', 'CRASH']
+        && data.tag is string && data.tag.size() >= 1 && data.tag.size() <= 64
+        && data.message is string && data.message.size() >= 1 && data.message.size() <= 4000
+        && (!('stackTrace' in data) || (data.stackTrace is string && data.stackTrace.size() <= 16000))
+        && data.appVersion is string && data.appVersion.size() >= 1 && data.appVersion.size() <= 32
+        && data.versionCode is int && data.versionCode >= 1 && data.versionCode <= 1000000
+        && data.deviceModel is string && data.deviceModel.size() >= 1 && data.deviceModel.size() <= 120
+        && data.androidSdk is int && data.androidSdk >= 21 && data.androidSdk <= 100
+        && data.createdAt is timestamp;
+    }
+
+    function isValidCustomRepo(data) {
+      return hasRequiredFields(['ownerId', 'appId', 'displayName', 'subtitle', 'description', 'packageName', 'githubRepo', 'otaBranch', 'category', 'accentHex', 'pinned', 'createdAt', 'updatedAt'])
+        && hasOnlyAllowedFields(['ownerId', 'appId', 'displayName', 'subtitle', 'description', 'packageName', 'githubRepo', 'otaBranch', 'category', 'accentHex', 'pinned', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && data.appId is string && data.appId.size() >= 1 && data.appId.size() <= 128
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
+        && data.subtitle is string && data.subtitle.size() <= 200
+        && data.description is string && data.description.size() <= 1500
+        && data.packageName is string && data.packageName.size() >= 1 && data.packageName.size() <= 160
+        && data.githubRepo is string && data.githubRepo.size() >= 3 && data.githubRepo.size() <= 160
+        && data.otaBranch is string && data.otaBranch.size() >= 1 && data.otaBranch.size() <= 80
+        && data.category is string && data.category in ['SMART_HOME', 'GAMES', 'SYSTEM_DEV', 'TOOLS']
+        && data.accentHex is string && data.accentHex.size() >= 7 && data.accentHex.size() <= 9
+        && data.pinned is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidInstallHistory(data) {
+      return hasRequiredFields(['ownerId', 'appId', 'appName', 'packageName', 'action', 'toVersionName', 'toVersionCode', 'deviceModel', 'createdAt'])
+        && hasOnlyAllowedFields(['ownerId', 'appId', 'appName', 'packageName', 'action', 'fromVersionName', 'fromVersionCode', 'toVersionName', 'toVersionCode', 'deviceModel', 'createdAt'])
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && data.appId is string && data.appId.size() >= 1 && data.appId.size() <= 128
+        && data.appName is string && data.appName.size() >= 1 && data.appName.size() <= 100
+        && data.packageName is string && data.packageName.size() >= 1 && data.packageName.size() <= 160
+        && data.action is string && data.action in ['INSTALL', 'UPDATE', 'REINSTALL', 'CLEAN_REINSTALL']
+        && (!('fromVersionName' in data) || (data.fromVersionName is string && data.fromVersionName.size() <= 40))
+        && (!('fromVersionCode' in data) || (data.fromVersionCode is int && data.fromVersionCode >= 0 && data.fromVersionCode <= 10000000))
+        && data.toVersionName is string && data.toVersionName.size() >= 1 && data.toVersionName.size() <= 40
+        && data.toVersionCode is int && data.toVersionCode >= 1 && data.toVersionCode <= 10000000
+        && data.deviceModel is string && data.deviceModel.size() >= 1 && data.deviceModel.size() <= 120
+        && data.createdAt is timestamp;
+    }
+
+    function isValidDeviceInventory(data) {
+      return hasRequiredFields(['ownerId', 'deviceId', 'deviceModel', 'androidSdk', 'storeVersionName', 'storeVersionCode', 'installedCount', 'updatesAvailableCount', 'summaryJson', 'updatedAt'])
+        && hasOnlyAllowedFields(['ownerId', 'deviceId', 'deviceModel', 'androidSdk', 'storeVersionName', 'storeVersionCode', 'installedCount', 'updatesAvailableCount', 'summaryJson', 'updatedAt'])
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && data.deviceId is string && data.deviceId.size() >= 1 && data.deviceId.size() <= 128
+        && data.deviceModel is string && data.deviceModel.size() >= 1 && data.deviceModel.size() <= 120
+        && data.androidSdk is int && data.androidSdk >= 21 && data.androidSdk <= 100
+        && data.storeVersionName is string && data.storeVersionName.size() >= 1 && data.storeVersionName.size() <= 32
+        && data.storeVersionCode is int && data.storeVersionCode >= 1 && data.storeVersionCode <= 1000000
+        && data.installedCount is int && data.installedCount >= 0 && data.installedCount <= 200
+        && data.updatesAvailableCount is int && data.updatesAvailableCount >= 0 && data.updatesAvailableCount <= 200
+        && data.summaryJson is string && data.summaryJson.size() >= 2 && data.summaryJson.size() <= 20000
+        && data.updatedAt is timestamp;
+    }
+
+    match /users/{userId} {
+      allow get: if isOwner(userId);
+      allow list: if false;
+      allow create: if isOwner(userId) && userId.size() >= 1 && userId.size() <= 128
+        && request.resource.data.uid == userId && isValidUserDevice(request.resource.data);
+      allow update: if isOwner(userId) && isValidUserDevice(request.resource.data)
+        && areImmutableFieldsUnchanged(['uid']);
+      allow delete: if isOwner(userId);
+
+      match /debug_logs/{logId} {
+        allow get, list: if isOwner(userId);
+        allow create: if isOwner(userId) && logId.size() >= 1 && logId.size() <= 128
+          && request.resource.data.ownerId == userId && isValidDebugLog(request.resource.data);
+        allow update: if false;
+        allow delete: if isOwner(userId);
+      }
+
+      match /custom_repos/{repoSlug} {
+        allow get, list: if isOwner(userId);
+        allow create: if isOwner(userId) && repoSlug.size() >= 1 && repoSlug.size() <= 128
+          && request.resource.data.ownerId == userId
+          && request.resource.data.appId == repoSlug
+          && isValidCustomRepo(request.resource.data);
+        allow update: if isOwner(userId) && isValidCustomRepo(request.resource.data)
+          && areImmutableFieldsUnchanged(['ownerId', 'appId', 'createdAt']);
+        allow delete: if isOwner(userId);
+      }
+
+      match /install_history/{eventId} {
+        allow get, list: if isOwner(userId);
+        allow create: if isOwner(userId) && eventId.size() >= 1 && eventId.size() <= 128
+          && request.resource.data.ownerId == userId
+          && isValidInstallHistory(request.resource.data);
+        allow update: if false;
+        allow delete: if isOwner(userId);
+      }
+
+      match /device_inventory/{deviceKey} {
+        allow get, list: if isOwner(userId);
+        allow create: if isOwner(userId) && deviceKey.size() >= 1 && deviceKey.size() <= 128
+          && request.resource.data.ownerId == userId
+          && request.resource.data.deviceId == deviceKey
+          && isValidDeviceInventory(request.resource.data);
+        allow update: if isOwner(userId) && isValidDeviceInventory(request.resource.data)
+          && areImmutableFieldsUnchanged(['ownerId', 'deviceId']);
+        allow delete: if isOwner(userId);
+      }
+    }
+  }
+}
