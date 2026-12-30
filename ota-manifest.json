@@ -1,0 +1,11 @@
+{
+  "packageName": "de.cekay.appstore",
+  "versionCode": 1,
+  "versionName": "1.0.0",
+  "title": "Build #1 (v1.0.0)",
+  "notes": "Build #1 (v1.0.0): Zentraler CeKay AppStore für alle cekay79 Android-Apps mit 1-Tap Batch-Updates, Signatur-Migrations-Assistent, ETag Live-Check, GitHub-Auto-Discovery & Firestore Cloud-Sync",
+  "apkFileName": "cekay-appstore.apk",
+  "apkSizeBytes": 2663629,
+  "apkDownloadUrl": "https://github.com/cekay79/cekay-appstore/raw/ota/cekay-appstore.apk?v=1",
+  "publishedAt": "2026-12-30T22:18:39Z"
+}
